@@ -14,6 +14,14 @@ import com.jasmeet.pixeldrop.pixelracer.PixelRacerPhase
 import com.jasmeet.pixeldrop.pixelracer.PixelRacerState
 import com.jasmeet.pixeldrop.pixeltrail.PixelTrailPhase
 import com.jasmeet.pixeldrop.pixeltrail.PixelTrailState
+import com.jasmeet.pixeldrop.rallyduel.RallyDuelPhase
+import com.jasmeet.pixeldrop.rallyduel.RallyDuelState
+import com.jasmeet.pixeldrop.rallyduel.RallyStage
+import com.jasmeet.pixeldrop.ridgerunner.RIDGE_JUMP_AIR_MS
+import com.jasmeet.pixeldrop.ridgerunner.RidgeRunnerPhase
+import com.jasmeet.pixeldrop.ridgerunner.RidgeRunnerState
+import com.jasmeet.pixeldrop.towerstack.TowerStackPhase
+import com.jasmeet.pixeldrop.towerstack.TowerStackState
 import kotlin.math.abs
 
 /**
@@ -140,6 +148,91 @@ object GameHaptics {
         )
     }
 
+    /** Fraction of the full-hold air time that counts as a "full jump" for the landing tap. */
+    private const val FULL_JUMP_FRACTION = 0.6f
+
+    /**
+     * RIDGE RUNNER: jump light, landing very light (full jumps only), near-miss
+     * warning, shard light, level-up success, hit impact. A hit that ends the
+     * run (lives 0) is left to the game-over haptic.
+     */
+    fun ridgeRunner(prev: RidgeRunnerState, cur: RidgeRunnerState): HapticEvent? {
+        if (prev.phase != RidgeRunnerPhase.Running || cur.phase != RidgeRunnerPhase.Running) return null
+        val hit = cur.hits > prev.hits && cur.lives > 0
+        val landedFullJump = !prev.grounded && cur.grounded && cur.hits == prev.hits &&
+            cur.jumpsMade == prev.jumpsMade && prev.jumpAgeMs >= RIDGE_JUMP_AIR_MS * FULL_JUMP_FRACTION
+        return strongestHaptic(
+            if (hit) HapticEvent.Impact else null,
+            if (cur.levelUps > prev.levelUps) HapticEvent.Success else null,
+            if (cur.nearMisses > prev.nearMisses) HapticEvent.Warning else null,
+            if (cur.pickupsCollected > prev.pickupsCollected || cur.jumpsMade > prev.jumpsMade) HapticEvent.Light else null,
+            if (landedFullJump) HapticEvent.VeryLight else null,
+        )
+    }
+
+    /**
+     * TOWER STACK: every accepted drop maps to exactly one event (the strongest):
+     * miss thud (hands off to game over), net bounce, level-up, perfect ramp by
+     * streak (milestones 3/6/9/12 ring longer), power-up gained, trim scaled by
+     * the trimmed fraction, else the landing thud. Then B use and the wind
+     * rumble. The run-ending game-over transition itself is [gameEndHaptic]'s.
+     */
+    fun towerStack(prev: TowerStackState, cur: TowerStackState): HapticEvent? {
+        if (prev.phase != TowerStackPhase.Running || cur.phase != TowerStackPhase.Running) return null
+        val dropped = cur.drops > prev.drops
+        val perfect = cur.perfects > prev.perfects
+        val outcome = strongestHaptic(
+            if (cur.misses > prev.misses) HapticEvent.StackMiss else null,
+            if (cur.netSaves > prev.netSaves) HapticEvent.StackNet else null,
+            if (cur.levelUps > prev.levelUps) HapticEvent.StackLevelUp else null,
+            if (perfect) stackPerfectOrMilestoneHaptic(cur.streak) else null,
+            if (cur.powerUpsGained > prev.powerUpsGained) HapticEvent.StackPowerUp else null,
+        )
+        val shape = strongestHaptic(
+            if (cur.trims > prev.trims) stackTrimHaptic(cur.lastTrimFraction) else null,
+            if (dropped) HapticEvent.StackLand else null,
+            if (cur.powerUpsUsed > prev.powerUpsUsed) HapticEvent.StackUse else null,
+            if (cur.windPulses > prev.windPulses) HapticEvent.StackWind else null,
+        )
+        return strongestHaptic(outcome, shape)
+    }
+
+    /**
+     * RALLY DUEL: every accepted event maps to one pulse, the strongest of any that landed
+     * in the same step. Needs both snapshots Running (nothing on pause or game over). Serve
+     * ticks only fire during the countdown and the boss warning only on the intro card.
+     * The run-ending thud is [rallyEndHaptic], played by the host at the game-over transition.
+     */
+    fun rallyDuel(prev: RallyDuelState, cur: RallyDuelState): HapticEvent? {
+        if (prev.phase != RallyDuelPhase.Running || cur.phase != RallyDuelPhase.Running) return null
+        val boss = strongestHaptic(
+            if (cur.bossDefeats > prev.bossDefeats) HapticEvent.BossDefeat else null,
+            if (cur.bossWarnings > prev.bossWarnings && cur.stage == RallyStage.Intro) HapticEvent.BossWarning else null,
+            if (cur.phaseChanges > prev.phaseChanges) HapticEvent.BossPhase else null,
+            if (cur.weakBreaks > prev.weakBreaks || cur.coreHits > prev.coreHits) HapticEvent.BossBreak else null,
+            if (cur.stuns > prev.stuns) HapticEvent.BossStun else null,
+        )
+        val flow = strongestHaptic(
+            if (cur.matchesWonCount > prev.matchesWonCount) HapticEvent.RallyMatchWin else null,
+            if (cur.secondWindsUsed > prev.secondWindsUsed) HapticEvent.RallySecondWind else null,
+            if (cur.pointsLost > prev.pointsLost) HapticEvent.RallyPointLose else null,
+            if (cur.pointsWon > prev.pointsWon) HapticEvent.RallyPointWin else null,
+            if (cur.milestones > prev.milestones) HapticEvent.RallyMilestone else null,
+        )
+        val play = strongestHaptic(
+            if (cur.smashHits > prev.smashHits) HapticEvent.RallySmash else null,
+            if (cur.curveHits > prev.curveHits) HapticEvent.RallyCurve else null,
+            if (cur.hitsPlayer > prev.hitsPlayer) rallyHitHaptic(cur.lastHitSpeed) else null,
+            if (cur.hitsBot > prev.hitsBot) HapticEvent.RallyHitBot else null,
+            if (cur.powerUpsGained > prev.powerUpsGained) HapticEvent.RallyPowerUp else null,
+        )
+        val light = strongestHaptic(
+            if (cur.wallBounces > prev.wallBounces) HapticEvent.RallyWall else null,
+            if (cur.serveTicks > prev.serveTicks && cur.stage == RallyStage.Serve) rallyServeHaptic(cur.serveStep) else null,
+        )
+        val victory = if (cur.victories > prev.victories) HapticEvent.RallyVictory else null
+        return strongestHaptic(strongestHaptic(victory, boss, flow), strongestHaptic(play, light))
+    }
 }
 
 /** The physical controls, for press feedback. */

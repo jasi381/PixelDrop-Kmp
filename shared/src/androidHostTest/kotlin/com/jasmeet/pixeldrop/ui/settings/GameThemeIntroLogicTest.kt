@@ -13,9 +13,9 @@ class GameThemeIntroLogicTest {
         assertFalse(shouldShowGameThemeHint(false, false, false))
     }
 
-    @Test fun `preview index wraps both ways and skips teaser slots`() {
-        assertEquals(6, nextIntroIndex(0, -1, GAME_THEME_INTRO_GAMES.size))
-        assertEquals(0, nextIntroIndex(6, 1, GAME_THEME_INTRO_GAMES.size))
-        assertEquals(7, GAME_THEME_INTRO_GAMES.size)
+    @Test fun `preview index wraps both ways across all ten games`() {
+        assertEquals(9, nextIntroIndex(0, -1, GAME_THEME_INTRO_GAMES.size))
+        assertEquals(0, nextIntroIndex(9, 1, GAME_THEME_INTRO_GAMES.size))
+        assertEquals(10, GAME_THEME_INTRO_GAMES.size)
     }
 }

@@ -43,6 +43,15 @@ import com.jasmeet.pixeldrop.bombgrid.BombGridPhase
 import com.jasmeet.pixeldrop.brickpulse.BrickPulseEngine
 import com.jasmeet.pixeldrop.brickpulse.BrickPulsePhase
 import com.jasmeet.pixeldrop.game.GameEngine
+import com.jasmeet.pixeldrop.rallyduel.RallyDuelEngine
+import com.jasmeet.pixeldrop.rallyduel.RallyDuelPhase
+import com.jasmeet.pixeldrop.rallyduel.RallyDuelState
+import com.jasmeet.pixeldrop.rallyduel.RallyStage
+import com.jasmeet.pixeldrop.ridgerunner.RidgeRunnerEngine
+import com.jasmeet.pixeldrop.ridgerunner.RidgeRunnerPhase
+import com.jasmeet.pixeldrop.towerstack.DropOutcome
+import com.jasmeet.pixeldrop.towerstack.TowerStackEngine
+import com.jasmeet.pixeldrop.towerstack.TowerStackPhase
 import com.jasmeet.pixeldrop.game.GameId
 import com.jasmeet.pixeldrop.game.GamePhase
 import com.jasmeet.pixeldrop.game.next
@@ -59,6 +68,9 @@ import com.jasmeet.pixeldrop.pixeltrail.PixelTrailEngine
 import com.jasmeet.pixeldrop.pixeltrail.PixelTrailPhase
 import com.jasmeet.pixeldrop.pixeltrail.TrailDirection
 import com.jasmeet.pixeldrop.ui.audio.GatedRetroAudio
+import com.jasmeet.pixeldrop.ui.audio.RallySfx
+import com.jasmeet.pixeldrop.ui.audio.RetroAudio
+import com.jasmeet.pixeldrop.ui.audio.rallySfxMask
 import com.jasmeet.pixeldrop.ui.audio.rememberRetroAudio
 import com.jasmeet.pixeldrop.ui.components.ConsoleInput
 import com.jasmeet.pixeldrop.ui.components.FoldPosture
@@ -71,6 +83,8 @@ import com.jasmeet.pixeldrop.ui.haptics.RetroHaptics
 import com.jasmeet.pixeldrop.ui.haptics.ShellMode
 import com.jasmeet.pixeldrop.ui.haptics.buttonHaptic
 import com.jasmeet.pixeldrop.ui.haptics.gameEndHaptic
+import com.jasmeet.pixeldrop.ui.haptics.rallyEndHaptic
+import com.jasmeet.pixeldrop.ui.haptics.rallyWinEndHaptic
 import com.jasmeet.pixeldrop.ui.haptics.rememberRetroHaptics
 import com.jasmeet.pixeldrop.ui.settings.controlCaptionsSeenKey
 import com.jasmeet.pixeldrop.ui.theme.CONTROL_CAPTION_MS
@@ -98,6 +112,12 @@ import com.jasmeet.pixeldrop.ui.screens.BombGridGameOverScreen
 import com.jasmeet.pixeldrop.ui.screens.BombGridScreen
 import com.jasmeet.pixeldrop.ui.screens.BrickPulseGameOverScreen
 import com.jasmeet.pixeldrop.ui.screens.BrickPulseScreen
+import com.jasmeet.pixeldrop.ui.screens.RallyDuelGameOverScreen
+import com.jasmeet.pixeldrop.ui.screens.RallyDuelScreen
+import com.jasmeet.pixeldrop.ui.screens.RidgeRunnerGameOverScreen
+import com.jasmeet.pixeldrop.ui.screens.RidgeRunnerScreen
+import com.jasmeet.pixeldrop.ui.screens.TowerStackGameOverScreen
+import com.jasmeet.pixeldrop.ui.screens.TowerStackScreen
 import com.jasmeet.pixeldrop.ui.screens.ComingSoonScreen
 import com.jasmeet.pixeldrop.ui.screens.GameMenuScreen
 import com.jasmeet.pixeldrop.ui.screens.GameOverScreen
@@ -133,6 +153,35 @@ private const val GAME_THEME_FADE_MS = 350
 /** True while whichever game is currently selected is actually mid-round —
  *  used to decide whether foregrounding the app should resume the shared
  *  gameplay music track. */
+/**
+ * RALLY DUEL sounds, mapped onto the shared clip set (the KMP shell has no
+ * per-game clips yet): paddle contacts tick, shots blip, wins chime, the serve
+ * countdown and intro cards use the menu click. One clip per accepted event.
+ */
+@Composable
+private fun RallySoundEffect(player: RetroAudio, state: () -> RallyDuelState, active: () -> Boolean) {
+    LaunchedEffect(Unit) {
+        var previous = state()
+        snapshotFlow(state).collect { current ->
+            if (active()) {
+                val m = rallySfxMask(previous, current)
+                when {
+                    m == 0 -> Unit
+                    m and (RallySfx.POINT_WIN or RallySfx.MATCH_WIN or RallySfx.MILESTONE or RallySfx.POWERUP or
+                        RallySfx.BOSS_BREAK or RallySfx.BOSS_DEFEAT or RallySfx.VICTORY) != 0 -> player.playLineClear()
+                    m and (RallySfx.SMASH or RallySfx.CURVE or RallySfx.POINT_LOSE or RallySfx.SECOND_WIND or
+                        RallySfx.BOSS_WARNING or RallySfx.BOSS_PHASE) != 0 -> player.playRotate()
+                    m and (RallySfx.READY or RallySfx.GO or RallySfx.INTRO) != 0 -> player.playMenuSelect()
+                    else -> player.playMove()
+                }
+            }
+            previous = current
+        }
+    }
+}
+
+private const val TOWER_BEST_FLOOR_KEY = "best_floor_TowerStack"
+
 private fun isActiveGameRunning(
     screen: AppScreen,
     selectedGameId: GameId,
@@ -143,6 +192,9 @@ private fun isActiveGameRunning(
     meteorEngine: MeteorDodgeEngine,
     racerEngine: PixelRacerEngine,
     bombEngine: BombGridEngine,
+    ridgeEngine: RidgeRunnerEngine,
+    towerEngine: TowerStackEngine,
+    rallyEngine: RallyDuelEngine,
 ): Boolean {
     if (screen != AppScreen.Game) return false
     return when (selectedGameId) {
@@ -153,7 +205,9 @@ private fun isActiveGameRunning(
         GameId.MeteorDodge -> meteorEngine.state.phase == MeteorDodgePhase.Running
         GameId.PixelRacer -> racerEngine.state.phase == PixelRacerPhase.Running
         GameId.BombGrid -> bombEngine.state.phase == BombGridPhase.Running
-        else -> false
+        GameId.RidgeRunner -> ridgeEngine.state.phase == RidgeRunnerPhase.Running
+        GameId.TowerStack -> towerEngine.state.phase == TowerStackPhase.Running
+        GameId.RallyDuel -> rallyEngine.state.phase == RallyDuelPhase.Running
     }
 }
 
@@ -183,6 +237,9 @@ private fun <S> HapticDiffEffect(
 @Composable
 fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPosture.Flat) {
     val customizationPrefs = rememberConsolePrefs()
+    var towerBestFloor by remember {
+        mutableIntStateOf(customizationPrefs.getString(TOWER_BEST_FLOOR_KEY)?.toIntOrNull() ?: 0)
+    }
     var soundEnabled by rememberSaveable {
         mutableStateOf(customizationPrefs.getBoolean(SOUND_ENABLED_KEY, true))
     }
@@ -220,6 +277,9 @@ fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPostu
     val meteorEngine = remember { MeteorDodgeEngine() }
     val racerEngine = remember { PixelRacerEngine() }
     val bombEngine = remember { BombGridEngine() }
+    val ridgeEngine = remember { RidgeRunnerEngine() }
+    val towerEngine = remember { TowerStackEngine() }
+    val rallyEngine = remember { RallyDuelEngine() }
     var screen by remember { mutableStateOf(AppScreen.Boot) }
 
     // Cursor in the CANVAS CLASSICS menu; also which game ComingSoon names.
@@ -240,6 +300,9 @@ fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPostu
     var frozenMeteorPhase by remember { mutableStateOf(MeteorDodgePhase.Running) }
     var frozenRacerPhase by remember { mutableStateOf(PixelRacerPhase.Running) }
     var frozenBombPhase by remember { mutableStateOf(BombGridPhase.Running) }
+    var frozenRidgePhase by remember { mutableStateOf(RidgeRunnerPhase.Running) }
+    var frozenTowerPhase by remember { mutableStateOf(TowerStackPhase.Running) }
+    var frozenRallyPhase by remember { mutableStateOf(RallyDuelPhase.Running) }
 
     // Raw pressed state of the POWER pill, for the hold-to-power-off timer.
     var powerHeld by remember { mutableStateOf(false) }
@@ -255,7 +318,7 @@ fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPostu
                 Lifecycle.Event.ON_RESUME -> {
                     haptics.setLifecycleActive(true)
                     soundPlayer.resumeSfx()
-                    if (isActiveGameRunning(screen, selectedGameId, engine, trailEngine, brickEngine, orbitEngine, meteorEngine, racerEngine, bombEngine)) {
+                    if (isActiveGameRunning(screen, selectedGameId, engine, trailEngine, brickEngine, orbitEngine, meteorEngine, racerEngine, bombEngine, ridgeEngine, towerEngine, rallyEngine)) {
                         soundPlayer.startGameplayMusic()
                     }
                 }
@@ -276,7 +339,7 @@ fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPostu
             soundPlayer.pauseSfx()
         } else {
             soundPlayer.resumeSfx()
-            if (isActiveGameRunning(screen, selectedGameId, engine, trailEngine, brickEngine, orbitEngine, meteorEngine, racerEngine, bombEngine)) {
+            if (isActiveGameRunning(screen, selectedGameId, engine, trailEngine, brickEngine, orbitEngine, meteorEngine, racerEngine, bombEngine, ridgeEngine, towerEngine, rallyEngine)) {
                 soundPlayer.startGameplayMusic()
             }
         }
@@ -411,6 +474,50 @@ fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPostu
         }
     }
 
+    // RIDGE RUNNER, TOWER STACK and RALLY DUEL ticks: frame-driven like the others,
+    // cancelled the moment the phase leaves Running (pause / game over).
+    val ridgePhase = ridgeEngine.state.phase
+    LaunchedEffect(screen, selectedGameId, ridgePhase) {
+        if (screen == AppScreen.Game && selectedGameId == GameId.RidgeRunner && ridgePhase == RidgeRunnerPhase.Running) {
+            var lastFrame = withFrameMillis { it }
+            while (true) {
+                withFrameMillis { now ->
+                    val delta = now - lastFrame
+                    lastFrame = now
+                    ridgeEngine.tick(delta)
+                }
+            }
+        }
+    }
+
+    val towerPhase = towerEngine.state.phase
+    LaunchedEffect(screen, selectedGameId, towerPhase) {
+        if (screen == AppScreen.Game && selectedGameId == GameId.TowerStack && towerPhase == TowerStackPhase.Running) {
+            var lastFrame = withFrameMillis { it }
+            while (true) {
+                withFrameMillis { now ->
+                    val delta = now - lastFrame
+                    lastFrame = now
+                    towerEngine.tick(delta)
+                }
+            }
+        }
+    }
+
+    val rallyPhase = rallyEngine.state.phase
+    LaunchedEffect(screen, selectedGameId, rallyPhase) {
+        if (screen == AppScreen.Game && selectedGameId == GameId.RallyDuel && rallyPhase == RallyDuelPhase.Running) {
+            var lastFrame = withFrameMillis { it }
+            while (true) {
+                withFrameMillis { now ->
+                    val delta = now - lastFrame
+                    lastFrame = now
+                    rallyEngine.tick(delta)
+                }
+            }
+        }
+    }
+
     // Line-clear chime: fires whenever the cleared-lines counter grows.
     val clearedLines = engine.state.lines
     var previousLines by remember { mutableIntStateOf(0) }
@@ -521,6 +628,66 @@ fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPostu
         previousBombEnemiesDestroyed = bombEnemiesDestroyed
     }
 
+    // RIDGE RUNNER sounds reuse the shared clips and key off monotonic engine
+    // counters, so one accepted action (or event) is exactly one sound.
+    val ridgeJumps = ridgeEngine.state.jumpsMade
+    var previousRidgeJumps by remember { mutableIntStateOf(0) }
+    LaunchedEffect(ridgeJumps) {
+        if (ridgeJumps > previousRidgeJumps && screen == AppScreen.Game && selectedGameId == GameId.RidgeRunner) {
+            soundPlayer.playMove()
+        }
+        previousRidgeJumps = ridgeJumps
+    }
+    // Near-misses and pickups share the clear chime.
+    val ridgeRewards = ridgeEngine.state.nearMisses + ridgeEngine.state.pickupsCollected
+    var previousRidgeRewards by remember { mutableIntStateOf(0) }
+    LaunchedEffect(ridgeRewards) {
+        if (ridgeRewards > previousRidgeRewards && screen == AppScreen.Game && selectedGameId == GameId.RidgeRunner) {
+            soundPlayer.playLineClear()
+        }
+        previousRidgeRewards = ridgeRewards
+    }
+    // A hit that costs a life or a shield; the final hit gets the game-over sting instead.
+    val ridgeHits = ridgeEngine.state.hits
+    var previousRidgeHits by remember { mutableIntStateOf(0) }
+    LaunchedEffect(ridgeHits) {
+        if (ridgeHits > previousRidgeHits && screen == AppScreen.Game && selectedGameId == GameId.RidgeRunner &&
+            ridgeEngine.state.lives > 0
+        ) {
+            soundPlayer.playRotate()
+        }
+        previousRidgeHits = ridgeHits
+    }
+    val ridgeLevelUps = ridgeEngine.state.levelUps
+    var previousRidgeLevelUps by remember { mutableIntStateOf(0) }
+    LaunchedEffect(ridgeLevelUps) {
+        if (ridgeLevelUps > previousRidgeLevelUps && screen == AppScreen.Game && selectedGameId == GameId.RidgeRunner) {
+            soundPlayer.playMenuSelect()
+        }
+        previousRidgeLevelUps = ridgeLevelUps
+    }
+
+    // TOWER STACK: drop / use sounds play from the accepted input (see
+    // playTowerDropSound); power-up pickups and level-ups ride engine counters.
+    val towerGains = towerEngine.state.powerUpsGained
+    var previousTowerGains by remember { mutableIntStateOf(0) }
+    LaunchedEffect(towerGains) {
+        if (towerGains > previousTowerGains && screen == AppScreen.Game && selectedGameId == GameId.TowerStack) {
+            soundPlayer.playMenuSelect()
+        }
+        previousTowerGains = towerGains
+    }
+    val towerLevelUps = towerEngine.state.levelUps
+    var previousTowerLevelUps by remember { mutableIntStateOf(0) }
+    LaunchedEffect(towerLevelUps) {
+        if (towerLevelUps > previousTowerLevelUps && screen == AppScreen.Game && selectedGameId == GameId.TowerStack) {
+            soundPlayer.playLineClear()
+        }
+        previousTowerLevelUps = towerLevelUps
+    }
+
+    RallySoundEffect(soundPlayer, { rallyEngine.state }, { screen == AppScreen.Game && selectedGameId == GameId.RallyDuel })
+
     // Shared game-over chime: one shot on the transition into any game's
     // GameOver phase. Keyed on the boolean, so recompositions and sitting on
     // the game-over screen never replay it; retry flips it false and re-arms.
@@ -532,12 +699,26 @@ fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPostu
         GameId.MeteorDodge -> meteorPhase == MeteorDodgePhase.GameOver
         GameId.PixelRacer -> racerPhase == PixelRacerPhase.GameOver
         GameId.BombGrid -> bombPhase == BombGridPhase.GameOver
-        else -> false
+        GameId.RidgeRunner -> ridgePhase == RidgeRunnerPhase.GameOver
+        GameId.TowerStack -> towerPhase == TowerStackPhase.GameOver
+        GameId.RallyDuel -> rallyPhase == RallyDuelPhase.GameOver
     }
     LaunchedEffect(anyGameOver) {
         if (anyGameOver) {
-            soundPlayer.playGameOver()
-            haptics.play(gameEndHaptic(isNewBest = false))
+            // A RALLY DUEL run finished from LADDER CLEARED is a win: chime, no defeat sting.
+            val rallyWon = selectedGameId == GameId.RallyDuel && rallyEngine.state.runWon
+            if (rallyWon) soundPlayer.playLineClear() else soundPlayer.playGameOver()
+            val endHaptic = when {
+                selectedGameId != GameId.RallyDuel -> gameEndHaptic(isNewBest = false)
+                rallyWon -> rallyWinEndHaptic(isNewBest = false)
+                else -> rallyEndHaptic(isNewBest = false)
+            }
+            if (endHaptic != null) haptics.play(endHaptic)
+            // TOWER STACK's ghost line marks the best floor reached; kept across launches.
+            if (selectedGameId == GameId.TowerStack && towerEngine.state.floors > towerBestFloor) {
+                towerBestFloor = towerEngine.state.floors
+                customizationPrefs.putString(TOWER_BEST_FLOOR_KEY, towerBestFloor.toString())
+            }
         }
     }
 
@@ -549,10 +730,13 @@ fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPostu
     HapticDiffEffect(haptics, { meteorEngine.state }, { screen == AppScreen.Game && selectedGameId == GameId.MeteorDodge }, GameHaptics::meteorDodge)
     HapticDiffEffect(haptics, { racerEngine.state }, { screen == AppScreen.Game && selectedGameId == GameId.PixelRacer }, GameHaptics::pixelRacer)
     HapticDiffEffect(haptics, { bombEngine.state }, { screen == AppScreen.Game && selectedGameId == GameId.BombGrid }, GameHaptics::bombGrid)
+    HapticDiffEffect(haptics, { ridgeEngine.state }, { screen == AppScreen.Game && selectedGameId == GameId.RidgeRunner }, GameHaptics::ridgeRunner)
+    HapticDiffEffect(haptics, { towerEngine.state }, { screen == AppScreen.Game && selectedGameId == GameId.TowerStack }, GameHaptics::towerStack)
+    HapticDiffEffect(haptics, { rallyEngine.state }, { screen == AppScreen.Game && selectedGameId == GameId.RallyDuel }, GameHaptics::rallyDuel)
 
     // Gameplay music follows whichever game is active: playing while a round
     // runs, paused with the pause menu, stopped (and rewound) everywhere else.
-    LaunchedEffect(screen, selectedGameId, phase, trailPhase, brickPhase, orbitPhase, meteorPhase, racerPhase, bombPhase) {
+    LaunchedEffect(screen, selectedGameId, phase, trailPhase, brickPhase, orbitPhase, meteorPhase, racerPhase, bombPhase, ridgePhase, towerPhase, rallyPhase) {
         when {
             screen != AppScreen.Game -> soundPlayer.stopGameplayMusic()
             selectedGameId == GameId.PixelDrop && phase == GamePhase.Running ->
@@ -583,6 +767,18 @@ fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPostu
                 soundPlayer.startGameplayMusic()
             selectedGameId == GameId.BombGrid && bombPhase == BombGridPhase.Paused ->
                 soundPlayer.pauseGameplayMusic()
+            selectedGameId == GameId.RidgeRunner && ridgePhase == RidgeRunnerPhase.Running ->
+                soundPlayer.startGameplayMusic()
+            selectedGameId == GameId.RidgeRunner && ridgePhase == RidgeRunnerPhase.Paused ->
+                soundPlayer.pauseGameplayMusic()
+            selectedGameId == GameId.TowerStack && towerPhase == TowerStackPhase.Running ->
+                soundPlayer.startGameplayMusic()
+            selectedGameId == GameId.TowerStack && towerPhase == TowerStackPhase.Paused ->
+                soundPlayer.pauseGameplayMusic()
+            selectedGameId == GameId.RallyDuel && rallyPhase == RallyDuelPhase.Running ->
+                soundPlayer.startGameplayMusic()
+            selectedGameId == GameId.RallyDuel && rallyPhase == RallyDuelPhase.Paused ->
+                soundPlayer.pauseGameplayMusic()
             else -> soundPlayer.stopGameplayMusic()
         }
     }
@@ -603,6 +799,9 @@ fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPostu
             frozenMeteorPhase = meteorEngine.state.phase
             frozenRacerPhase = racerEngine.state.phase
             frozenBombPhase = bombEngine.state.phase
+            frozenRidgePhase = ridgeEngine.state.phase
+            frozenTowerPhase = towerEngine.state.phase
+            frozenRallyPhase = rallyEngine.state.phase
             soundPlayer.playShutdown()
             haptics.play(HapticEvent.Power)
             screen = AppScreen.PoweringOff
@@ -660,6 +859,39 @@ fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPostu
         screen = AppScreen.Game
     }
 
+    fun startRidgeRunner() {
+        ridgeEngine.reset()
+        pauseIndex = 0
+        soundPlayer.stopGameplayMusic()
+        screen = AppScreen.Game
+    }
+
+    fun startTowerStack() {
+        towerEngine.reset()
+        pauseIndex = 0
+        soundPlayer.stopGameplayMusic()
+        screen = AppScreen.Game
+    }
+
+    fun startRallyDuel() {
+        rallyEngine.reset()
+        pauseIndex = 0
+        soundPlayer.stopGameplayMusic()
+        screen = AppScreen.Game
+        // The first match's intro card chimes; later cards ride the engine's intro counter.
+        soundPlayer.playMenuSelect()
+    }
+
+    /** One shared clip per accepted TOWER STACK drop; a miss gets the game-over sting. */
+    fun playTowerDropSound() {
+        when (towerEngine.state.lastOutcome) {
+            DropOutcome.Perfect -> soundPlayer.playLineClear()
+            DropOutcome.Trimmed -> soundPlayer.playMove()
+            DropOutcome.NetSave -> soundPlayer.playRotate()
+            DropOutcome.Miss, DropOutcome.None -> Unit
+        }
+    }
+
     // Playable classics launch directly; the teaser slots open COMING SOON.
     fun launchSelected() {
         when (selectedGameId) {
@@ -670,7 +902,9 @@ fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPostu
             GameId.MeteorDodge -> startMeteorDodge()
             GameId.PixelRacer -> startPixelRacer()
             GameId.BombGrid -> startBombGrid()
-            else -> screen = AppScreen.ComingSoon
+            GameId.RidgeRunner -> startRidgeRunner()
+            GameId.TowerStack -> startTowerStack()
+            GameId.RallyDuel -> startRallyDuel()
         }
     }
 
@@ -797,7 +1031,8 @@ fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPostu
                         GameId.BombGrid -> if (bombEngine.state.phase == BombGridPhase.Running) {
                             bombEngine.move(-1, 0)
                         }
-                        else -> Unit
+                        GameId.RidgeRunner -> if (ridgeEngine.state.phase == RidgeRunnerPhase.Running) ridgeEngine.nudge(-1)
+                        GameId.TowerStack, GameId.RallyDuel -> Unit
                     }
                 }
             },
@@ -828,7 +1063,8 @@ fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPostu
                         GameId.BombGrid -> if (bombEngine.state.phase == BombGridPhase.Running) {
                             bombEngine.move(1, 0)
                         }
-                        else -> Unit
+                        GameId.RidgeRunner -> if (ridgeEngine.state.phase == RidgeRunnerPhase.Running) ridgeEngine.nudge(1)
+                        GameId.TowerStack, GameId.RallyDuel -> Unit
                     }
                 }
             },
@@ -866,6 +1102,22 @@ fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPostu
                     screen == AppScreen.Game && selectedGameId == GameId.BombGrid -> when (bombEngine.state.phase) {
                         BombGridPhase.Running -> bombEngine.move(0, 1)
                         BombGridPhase.Paused -> pauseIndex = (pauseIndex + 1) % PAUSE_MENU_ITEMS.size
+                        else -> Unit
+                    }
+                    screen == AppScreen.Game && selectedGameId == GameId.RidgeRunner -> when (ridgeEngine.state.phase) {
+                        // DOWN = duck on the ground, fast-fall in the air.
+                        RidgeRunnerPhase.Running -> ridgeEngine.duck()
+                        RidgeRunnerPhase.Paused -> pauseIndex = (pauseIndex + 1) % PAUSE_MENU_ITEMS.size
+                        else -> Unit
+                    }
+                    // D-pad is unused while running; it only navigates the pause menu.
+                    screen == AppScreen.Game && selectedGameId == GameId.TowerStack &&
+                        towerEngine.state.phase == TowerStackPhase.Paused ->
+                        pauseIndex = (pauseIndex + 1) % PAUSE_MENU_ITEMS.size
+                    // DOWN latches the paddle down (released through onDownReleased).
+                    screen == AppScreen.Game && selectedGameId == GameId.RallyDuel -> when (rallyEngine.state.phase) {
+                        RallyDuelPhase.Running -> rallyEngine.moveDown(true)
+                        RallyDuelPhase.Paused -> pauseIndex = (pauseIndex + 1) % PAUSE_MENU_ITEMS.size
                         else -> Unit
                     }
                 }
@@ -906,6 +1158,19 @@ fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPostu
                     screen == AppScreen.Game && selectedGameId == GameId.BombGrid -> when (bombEngine.state.phase) {
                         BombGridPhase.Running -> bombEngine.move(0, -1)
                         BombGridPhase.Paused ->
+                            pauseIndex = (pauseIndex + PAUSE_MENU_ITEMS.size - 1) % PAUSE_MENU_ITEMS.size
+                        else -> Unit
+                    }
+                    // UP has no job while running in RIDGE RUNNER / TOWER STACK; it only navigates the pause menu.
+                    screen == AppScreen.Game && selectedGameId == GameId.RidgeRunner &&
+                        ridgeEngine.state.phase == RidgeRunnerPhase.Paused ->
+                        pauseIndex = (pauseIndex + PAUSE_MENU_ITEMS.size - 1) % PAUSE_MENU_ITEMS.size
+                    screen == AppScreen.Game && selectedGameId == GameId.TowerStack &&
+                        towerEngine.state.phase == TowerStackPhase.Paused ->
+                        pauseIndex = (pauseIndex + PAUSE_MENU_ITEMS.size - 1) % PAUSE_MENU_ITEMS.size
+                    screen == AppScreen.Game && selectedGameId == GameId.RallyDuel -> when (rallyEngine.state.phase) {
+                        RallyDuelPhase.Running -> rallyEngine.moveUp(true)
+                        RallyDuelPhase.Paused ->
                             pauseIndex = (pauseIndex + PAUSE_MENU_ITEMS.size - 1) % PAUSE_MENU_ITEMS.size
                         else -> Unit
                     }
@@ -987,10 +1252,50 @@ fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPostu
                             }
                             BombGridPhase.GameOver -> startBombGrid()
                         }
-                        else -> Unit
+                        GameId.RidgeRunner -> when (ridgeEngine.state.phase) {
+                            // Jump height follows the hold; the sound rides the jump counter.
+                            RidgeRunnerPhase.Running -> ridgeEngine.pressJump()
+                            RidgeRunnerPhase.Paused -> when (pauseIndex) {
+                                0 -> ridgeEngine.resume()
+                                1 -> startRidgeRunner()
+                                else -> screen = AppScreen.Menu
+                            }
+                            RidgeRunnerPhase.GameOver -> startRidgeRunner()
+                        }
+                        GameId.TowerStack -> when (towerEngine.state.phase) {
+                            TowerStackPhase.Running -> if (towerEngine.pressDrop()) playTowerDropSound()
+                            TowerStackPhase.Paused -> when (pauseIndex) {
+                                0 -> towerEngine.resume()
+                                1 -> startTowerStack()
+                                else -> screen = AppScreen.Menu
+                            }
+                            TowerStackPhase.GameOver -> startTowerStack()
+                        }
+                        GameId.RallyDuel -> when (rallyEngine.state.phase) {
+                            // A skips the intro card, continues from LADDER CLEARED, or smashes.
+                            RallyDuelPhase.Running -> when (rallyEngine.state.stage) {
+                                RallyStage.Intro -> rallyEngine.skipIntro()
+                                RallyStage.Victory -> rallyEngine.victoryContinue()
+                                else -> rallyEngine.smash()
+                            }
+                            RallyDuelPhase.Paused -> when (pauseIndex) {
+                                0 -> rallyEngine.resume()
+                                1 -> startRallyDuel()
+                                else -> screen = AppScreen.Menu
+                            }
+                            RallyDuelPhase.GameOver -> startRallyDuel()
+                        }
                     }
                 }
             },
+            // Lifting A ends RIDGE RUNNER's variable-height jump and re-arms TOWER STACK's drop.
+            onAReleased = {
+                ridgeEngine.releaseJump()
+                towerEngine.releaseDrop()
+            },
+            // Lifting UP / DOWN releases RALLY DUEL's paddle latch.
+            onUpReleased = { rallyEngine.moveUp(false) },
+            onDownReleased = { rallyEngine.moveDown(false) },
             onB = b@{
                 if (introLater()) return@b
                 when (screen) {
@@ -1027,7 +1332,20 @@ fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPostu
                         GameId.BombGrid -> if (bombEngine.state.phase == BombGridPhase.GameOver) {
                             screen = AppScreen.Menu
                         }
-                        else -> Unit
+                        GameId.RidgeRunner -> if (ridgeEngine.state.phase == RidgeRunnerPhase.GameOver) screen = AppScreen.Menu
+                        GameId.TowerStack -> when (towerEngine.state.phase) {
+                            // B spends the stored power-up; the rotate blip marks an accepted use.
+                            TowerStackPhase.Running -> if (towerEngine.usePowerUp()) soundPlayer.playRotate()
+                            TowerStackPhase.GameOver -> screen = AppScreen.Menu
+                            else -> Unit
+                        }
+                        GameId.RallyDuel -> when (rallyEngine.state.phase) {
+                            // B curves the next return; on LADDER CLEARED it finishes the run as a win.
+                            RallyDuelPhase.Running ->
+                                if (rallyEngine.state.stage == RallyStage.Victory) rallyEngine.victoryFinish() else rallyEngine.curve()
+                            RallyDuelPhase.GameOver -> screen = AppScreen.Menu
+                            else -> Unit
+                        }
                     }
                     else -> Unit
                 }
@@ -1098,7 +1416,21 @@ fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPostu
                             BombGridPhase.Paused -> bombEngine.resume()
                             BombGridPhase.GameOver -> startBombGrid()
                         }
-                        else -> Unit
+                        GameId.RidgeRunner -> when (ridgeEngine.state.phase) {
+                            RidgeRunnerPhase.Running -> { pauseIndex = 0; ridgeEngine.pause() }
+                            RidgeRunnerPhase.Paused -> ridgeEngine.resume()
+                            RidgeRunnerPhase.GameOver -> startRidgeRunner()
+                        }
+                        GameId.TowerStack -> when (towerEngine.state.phase) {
+                            TowerStackPhase.Running -> { pauseIndex = 0; towerEngine.pause() }
+                            TowerStackPhase.Paused -> towerEngine.resume()
+                            TowerStackPhase.GameOver -> startTowerStack()
+                        }
+                        GameId.RallyDuel -> when (rallyEngine.state.phase) {
+                            RallyDuelPhase.Running -> { pauseIndex = 0; rallyEngine.pause() }
+                            RallyDuelPhase.Paused -> rallyEngine.resume()
+                            RallyDuelPhase.GameOver -> startRallyDuel()
+                        }
                     }
                     AppScreen.PoweringOff, AppScreen.ComingSoon -> Unit
                     AppScreen.PoweredOff -> powerOn()
@@ -1116,7 +1448,7 @@ fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPostu
                     AppScreen.PoweredOff -> ShellMode.Off
                     AppScreen.Menu -> ShellMode.Menu
                     AppScreen.Game ->
-                        if (isActiveGameRunning(screen, selectedGameId, engine, trailEngine, brickEngine, orbitEngine, meteorEngine, racerEngine, bombEngine)) {
+                        if (isActiveGameRunning(screen, selectedGameId, engine, trailEngine, brickEngine, orbitEngine, meteorEngine, racerEngine, bombEngine, ridgeEngine, towerEngine, rallyEngine)) {
                             ShellMode.GameRunning
                         } else {
                             ShellMode.GameIdle
@@ -1163,7 +1495,7 @@ fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPostu
     var captionSession by remember { mutableStateOf<GameId?>(null) }
     var captionRemainingMs by remember { mutableLongStateOf(CONTROL_CAPTION_MS) }
     val captionGame = if (screen == AppScreen.Game) selectedGameId else null
-    val captionRoundRunning = isActiveGameRunning(screen, selectedGameId, engine, trailEngine, brickEngine, orbitEngine, meteorEngine, racerEngine, bombEngine)
+    val captionRoundRunning = isActiveGameRunning(screen, selectedGameId, engine, trailEngine, brickEngine, orbitEngine, meteorEngine, racerEngine, bombEngine, ridgeEngine, towerEngine, rallyEngine)
     LaunchedEffect(captionGame, gameThemeEnabled) {
         captionSession = if (shouldTeachCaptions(gameThemeEnabled, captionGame, captionGame != null && captionGame in captionsSeen)) captionGame else null
         captionRemainingMs = CONTROL_CAPTION_MS
@@ -1268,7 +1600,21 @@ fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPostu
                         BombGridPhase.Paused -> PauseScreen(pauseIndex)
                         BombGridPhase.GameOver -> BombGridGameOverScreen(bombEngine.state)
                     }
-                    else -> Unit
+                    GameId.RidgeRunner -> when (ridgeEngine.state.phase) {
+                        RidgeRunnerPhase.Running -> RidgeRunnerScreen(ridgeEngine.state, ridgeEngine.particles)
+                        RidgeRunnerPhase.Paused -> PauseScreen(pauseIndex)
+                        RidgeRunnerPhase.GameOver -> RidgeRunnerGameOverScreen(ridgeEngine.state)
+                    }
+                    GameId.TowerStack -> when (towerEngine.state.phase) {
+                        TowerStackPhase.Running -> TowerStackScreen(towerEngine.state, towerEngine.particles, towerEngine.pieces, towerBestFloor)
+                        TowerStackPhase.Paused -> PauseScreen(pauseIndex)
+                        TowerStackPhase.GameOver -> TowerStackGameOverScreen(towerEngine.state)
+                    }
+                    GameId.RallyDuel -> when (rallyEngine.state.phase) {
+                        RallyDuelPhase.Running -> RallyDuelScreen(rallyEngine.state, rallyEngine.particles, rallyEngine.trail)
+                        RallyDuelPhase.Paused -> PauseScreen(pauseIndex)
+                        RallyDuelPhase.GameOver -> RallyDuelGameOverScreen(rallyEngine.state)
+                    }
                 }
                 AppScreen.PoweringOff -> {
                     // Frozen content stays visible until the collapse curtain
@@ -1313,7 +1659,21 @@ fun PixelDropApp(windowFocused: Boolean = true, posture: FoldPosture = FoldPostu
                                     BombGridPhase.Paused -> PauseScreen(pauseIndex)
                                     BombGridPhase.GameOver -> BombGridGameOverScreen(bombEngine.state)
                                 }
-                                else -> Unit
+                                GameId.RidgeRunner -> when (frozenRidgePhase) {
+                                    RidgeRunnerPhase.Running -> RidgeRunnerScreen(ridgeEngine.state, ridgeEngine.particles)
+                                    RidgeRunnerPhase.Paused -> PauseScreen(pauseIndex)
+                                    RidgeRunnerPhase.GameOver -> RidgeRunnerGameOverScreen(ridgeEngine.state)
+                                }
+                                GameId.TowerStack -> when (frozenTowerPhase) {
+                                    TowerStackPhase.Running -> TowerStackScreen(towerEngine.state, towerEngine.particles, towerEngine.pieces, towerBestFloor)
+                                    TowerStackPhase.Paused -> PauseScreen(pauseIndex)
+                                    TowerStackPhase.GameOver -> TowerStackGameOverScreen(towerEngine.state)
+                                }
+                                GameId.RallyDuel -> when (frozenRallyPhase) {
+                                    RallyDuelPhase.Running -> RallyDuelScreen(rallyEngine.state, rallyEngine.particles, rallyEngine.trail)
+                                    RallyDuelPhase.Paused -> PauseScreen(pauseIndex)
+                                    RallyDuelPhase.GameOver -> RallyDuelGameOverScreen(rallyEngine.state)
+                                }
                             }
                             else -> Unit
                         }

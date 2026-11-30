@@ -1,5 +1,6 @@
 package com.jasmeet.pixeldrop.ui.haptics
 
+import com.jasmeet.pixeldrop.towerstack.isStreakMilestone
 
 /**
  * Semantic haptic vocabulary. Call sites name the *moment*, never a duration
@@ -106,9 +107,6 @@ enum class HapticEvent(val priority: Int, val minRepeatMs: Long = 0L) {
     /** LADDER CLEARED: a rising multi-pulse build to full strength, then a ringing decay (over 1.2 s). */
     RallyVictory(9),
 }
-
-/** Tower Stack streak milestones (3/6/9/12); kept here so haptics need no engine import. */
-private fun isStreakMilestone(streak: Int): Boolean = streak == 3 || streak == 6 || streak == 9 || streak == 12
 
 /** Android-independent stand-ins for `HapticFeedbackConstants`. */
 enum class ViewKind { VirtualKey, ClockTick }

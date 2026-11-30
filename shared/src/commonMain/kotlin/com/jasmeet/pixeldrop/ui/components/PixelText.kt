@@ -73,6 +73,9 @@ private val GLYPHS: Map<Char, IntArray> = mapOf(
 )
 
 /** Width of [text] in font cells (pixels of the dot matrix, not px). */
+/** True when every character of [text] has a glyph (drawing skips unknown ones silently). */
+fun pixelTextSupports(text: String): Boolean = text.all { GLYPHS.containsKey(it) }
+
 fun pixelTextCellWidth(text: String): Int =
     if (text.isEmpty()) 0 else text.length * GLYPH_ADVANCE - 1
 
@@ -158,5 +161,38 @@ fun PixelText(
         )
     ) {
         drawPixelText(text, Offset.Zero, pixel.toPx(), color)
+    }
+}
+
+/** Draws one glyph without touching any string; for per-frame HUD digits. */
+fun DrawScope.drawPixelGlyph(char: Char, left: Float, top: Float, pixel: Float, color: Color) {
+    val glyph = GLYPHS[char] ?: return
+    for (r in 0 until GLYPH_H) {
+        val bits = glyph[r]
+        for (c in 0 until GLYPH_W) {
+            if ((bits shr (GLYPH_W - 1 - c)) and 1 == 0) continue
+            drawRect(color, Offset(left + c * pixel, top + r * pixel), Size(pixel, pixel))
+        }
+    }
+}
+
+/** Number of digits [drawPixelInt] will draw for [value] padded to [minDigits]. */
+fun pixelIntDigits(value: Int, minDigits: Int = 1): Int {
+    var n = 1
+    var v = if (value < 0) 0 else value
+    while (v >= 10) { v /= 10; n++ }
+    return maxOf(n, minDigits)
+}
+
+/**
+ * Zero-padded non-negative integer in the dot-matrix font with no per-call
+ * allocation (no String.format), so HUD numbers stay GC-free in the draw path.
+ */
+fun DrawScope.drawPixelInt(value: Int, minDigits: Int, left: Float, top: Float, pixel: Float, color: Color) {
+    val n = pixelIntDigits(value, minDigits)
+    var v = if (value < 0) 0 else value
+    for (i in n - 1 downTo 0) {
+        drawPixelGlyph('0' + v % 10, left + i * GLYPH_ADVANCE * pixel, top, pixel, color)
+        v /= 10
     }
 }

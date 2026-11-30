@@ -89,11 +89,42 @@ fun gameConsoleTheme(id: GameId): ConsoleTheme = when (id) {
         button = Color(0xFF2A2A2A),
         buttonDark = Color(0xFF111111),
     )
-    // Teaser slots never play; they wear the factory paint if ever asked.
-    GameId.Soon2, GameId.Soon3, GameId.Soon4 -> gameConsoleTheme(GameId.PixelDrop)
+    // Dusk teal shell, peach keys.
+    GameId.RidgeRunner -> ConsoleTheme(
+        id = "game_ridgerunner", label = "RIDGE RUNNER",
+        bodyLight = Color(0xFF4A9BA1),
+        body = Color(0xFF2F7F86),
+        bodyDark = Color(0xFF1F5C63),
+        edge = Color(0xFF133C42),
+        buttonLight = Color(0xFFF3A47F),
+        button = Color(0xFFE3855A),
+        buttonDark = Color(0xFF9C4A29),
+    )
+    // Concrete steel-blue shell, warm amber keys.
+    GameId.TowerStack -> ConsoleTheme(
+        id = "game_towerstack", label = "TOWER STACK",
+        bodyLight = Color(0xFF8CA1B6),
+        body = Color(0xFF6B8096),
+        bodyDark = Color(0xFF546A80),
+        edge = Color(0xFF34424F),
+        buttonLight = Color(0xFFFFC66B),
+        button = Color(0xFFF2A32E),
+        buttonDark = Color(0xFFA8620D),
+    )
+    // Charcoal court-slate shell, neon-mint keys.
+    GameId.RallyDuel -> ConsoleTheme(
+        id = "game_rallyduel", label = "RALLY DUEL",
+        bodyLight = Color(0xFF3B4A4F),
+        body = Color(0xFF2A373B),
+        bodyDark = Color(0xFF1B2528),
+        edge = Color(0xFF0E1517),
+        buttonLight = Color(0xFF8CFFD2),
+        button = Color(0xFF3DF0A8),
+        buttonDark = Color(0xFF117F57),
+    )
 }
 
-/** Game paints in menu order. */
+/** All ten game paints in menu order. */
 val GAME_CONSOLE_THEMES: List<ConsoleTheme> = GameId.entries.map(::gameConsoleTheme)
 
 /**

@@ -159,8 +159,46 @@ private fun buildLivery(id: GameId): Livery = when (id) {
         rect(0, 5, LIVERY_COLS, 1, LiveryTone.Faint)
         for (row in 6..9) for (k in 0..7) rect(k * 8 + (row - 6), row, 4, 1, LiveryTone.AccentDark)
     }
-    // Teaser slots never play, so they carry no decals.
-    GameId.Soon2, GameId.Soon3, GameId.Soon4 -> livery(id) {}
+    // Two ridge layers and a low sun.
+    GameId.RidgeRunner -> livery(id) {
+        skyline(LiveryTone.Faint) { 4 + tri(it + 7, 22, 4) }
+        skyline(LiveryTone.Soft) { 2 + tri(it, 16, 3) + tri(it + 5, 9, 1) }
+        rect(50, 1, 3, 3, LiveryTone.Accent)
+    }
+    // Stepped tower with a crane hoisting the next block, under a few stars.
+    GameId.TowerStack -> livery(id) {
+        rect(0, 9, LIVERY_COLS, 1, LiveryTone.Faint)
+        // Tower, bottom to top, each block trimmed a little narrower and shifted.
+        rect(20, 7, 22, 2, LiveryTone.Soft)
+        rect(22, 5, 18, 2, LiveryTone.Soft)
+        rect(22, 3, 14, 2, LiveryTone.Accent)
+        rect(25, 1, 9, 2, LiveryTone.Soft)
+        // Crane: mast, jib, counterweight, hook line and the hanging block.
+        rect(52, 1, 1, 8, LiveryTone.Soft)
+        rect(44, 1, 15, 1, LiveryTone.Soft)
+        rect(57, 2, 2, 2, LiveryTone.Faint)
+        rect(46, 2, 1, 3, LiveryTone.Faint)
+        rect(44, 5, 5, 2, LiveryTone.AccentDark)
+        // Stars: two plus-shaped, a few single dots.
+        dot(9, 2, LiveryTone.Soft); dot(8, 3, LiveryTone.Soft); dot(10, 3, LiveryTone.Soft); dot(9, 4, LiveryTone.Soft)
+        dot(3, 6, LiveryTone.Faint); dot(15, 7, LiveryTone.Faint); dot(14, 1, LiveryTone.Faint)
+        dot(62, 4, LiveryTone.Soft); dot(61, 5, LiveryTone.Soft); dot(63, 5, LiveryTone.Soft); dot(62, 6, LiveryTone.Soft)
+        dot(4, 1, LiveryTone.Faint); dot(60, 8, LiveryTone.Faint)
+    }
+    // Court: dashed centre line, twin paddles and a ball trail between them.
+    GameId.RallyDuel -> livery(id) {
+        rect(0, 0, LIVERY_COLS, 1, LiveryTone.Faint)
+        rect(0, 9, LIVERY_COLS, 1, LiveryTone.Faint)
+        // Dashed centre line.
+        for (k in 0..4) rect(31, 1 + k * 2, 2, 1, LiveryTone.Soft)
+        // Twin paddles.
+        rect(6, 2, 2, 6, LiveryTone.Accent)
+        rect(56, 2, 2, 6, LiveryTone.Accent)
+        // Ball trail with stepped tones, curving up towards the far paddle.
+        dot(24, 6, LiveryTone.Faint); dot(27, 5, LiveryTone.Faint); dot(30, 4, LiveryTone.Soft)
+        dot(37, 4, LiveryTone.Faint)
+        rect(41, 3, 2, 2, LiveryTone.AccentDark)
+    }
 }
 
 private val LIVERIES: List<Livery> = GameId.entries.map(::buildLivery)
@@ -168,5 +206,5 @@ private val LIVERIES: List<Livery> = GameId.entries.map(::buildLivery)
 /** Decals + badge text for [id]; built once, indexed by ordinal. */
 fun gameLivery(id: GameId): Livery = LIVERIES[id.ordinal]
 
-/** All liveries in menu order. */
+/** All ten liveries in menu order. */
 val GAME_LIVERIES: List<Livery> get() = LIVERIES

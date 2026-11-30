@@ -64,8 +64,9 @@ internal fun renderDemo(game: GameId, t: Float, out: DemoSink) = when (game) {
     GameId.MeteorDodge -> demoMeteorDodge(t, out)
     GameId.PixelRacer -> demoPixelRacer(t, out)
     GameId.BombGrid -> demoBombGrid(t, out)
-    // Teaser slots draw a text sprite instead (see drawComingSoonSprite).
-    GameId.Soon2, GameId.Soon3, GameId.Soon4 -> Unit
+    GameId.RidgeRunner -> demoRidgeRunner(t, out)
+    GameId.TowerStack -> demoTowerStack(t, out)
+    GameId.RallyDuel -> demoRallyDuel(t, out)
 }
 
 // ---- small helpers -------------------------------------------------------
@@ -460,4 +461,284 @@ private fun demoBombGrid(t: Float, out: DemoSink) {
 private fun DemoSink.hunterEyes(r: Int, c: Int) {
     box(c + 0.2f, r + 0.3f, 0.2f, 0.2f, TONE_PAPER)
     box(c + 0.6f, r + 0.3f, 0.2f, 0.2f, TONE_PAPER)
+}
+
+// ---- RIDGE RUNNER: parallax, run cycle, boulder, jump, glide, shard -------
+
+/** Ridge Runner draws on a sub-grid: 4 sprite pixels per preview cell (36 x 64). */
+private const val RIDGE_SUB = 4f
+private const val RIDGE_GY = 46
+private const val RIDGE_RUNNER_LEFT = 5
+private const val RIDGE_SCROLL_PER_LOOP = 72
+
+/** Far ridge: 2px-wide columns, period 18px. Mid hills: period 36px. */
+private val RIDGE_FAR_H = intArrayOf(9, 11, 14, 12, 10, 13, 15, 12, 10)
+private val RIDGE_MID_H = intArrayOf(5, 6, 8, 10, 9, 7, 6, 5, 6, 8, 9, 11, 10, 8, 6, 5, 4, 5)
+
+private const val RIDGE_JUMP_T = 0.40f
+private const val RIDGE_APEX_T = 0.48f
+private const val RIDGE_GLIDE_END_T = 0.68f
+private const val RIDGE_LAND_T = 0.74f
+private const val RIDGE_SHARD_T = 0.55f
+
+private fun DemoSink.vpx(x: Int, y: Int, w: Int, h: Int, tone: Int) =
+    box(x / RIDGE_SUB, y / RIDGE_SUB, w / RIDGE_SUB, h / RIDGE_SUB, tone)
+
+/** Draws a real Ridge Runner sprite, merging equal horizontal runs like the game does. */
+private fun DemoSink.ridgeSprite(sp: Sprite, x: Int, y: Int) {
+    for (row in 0 until sp.height) {
+        val cs = sp.cells[row]
+        var c = 0
+        while (c < sp.width) {
+            val ch = cs[c]
+            if (ch == '.') { c++; continue }
+            var e = c + 1
+            while (e < sp.width && cs[e] == ch) e++
+            val tone = when (ch) { '#' -> TONE_FULL; 'o' -> TONE_PAPER; else -> TONE_MID }
+            vpx(x + c, y + row, e - c, 1, tone)
+            c = e
+        }
+    }
+}
+
+private fun demoRidgeRunner(t: Float, out: DemoSink) {
+    val gy = RIDGE_GY
+    // Parallax: far ridge slowest, mid hills next, ground fastest (matches the boulder).
+    val farOff = (t * 9f).toInt()
+    for (i in 0 until 18) out.vpx(i * 2, gy - 4 - RIDGE_FAR_H[(i + farOff) % 9], 2, RIDGE_FAR_H[(i + farOff) % 9], TONE_FAINT)
+    val midOff = (t * 18f).toInt()
+    for (i in 0 until 18) out.vpx(i * 2, gy - RIDGE_MID_H[(i + midOff) % 18], 2, RIDGE_MID_H[(i + midOff) % 18], TONE_LOW)
+    val world = (t * RIDGE_SCROLL_PER_LOOP).toInt()
+    out.vpx(0, gy, 36, 1, TONE_FULL)
+    out.vpx(0, gy + 1, 36, 64 - gy - 1, TONE_FAINT)
+    val tuftShift = world % 12
+    for (k in -1 until 4) {
+        out.vpx(k * 12 + 3 - tuftShift, gy + 4, 3, 1, TONE_MID)
+        out.vpx(k * 12 + 9 - tuftShift, gy + 9, 2, 1, TONE_LOW)
+    }
+
+    // Boulder scrolls in from the right at ground speed.
+    out.ridgeSprite(RidgeSprites.ROCK, 46 - world, gy - RidgeSprites.ROCK.height)
+
+    // Shard hangs where the glide will reach it; it pops when collected.
+    if (t < RIDGE_SHARD_T) {
+        val bob = if (((t * 16f).toInt() and 1) == 0) 0 else 1
+        out.ridgeSprite(RidgeSprites.SHARD, 54 - world, gy - 23 + bob)
+    } else if (t < RIDGE_SHARD_T + 0.08f) {
+        val k = ((t - RIDGE_SHARD_T) / 0.02f).toInt()
+        out.vpx(14 - k, gy - 25 - k, 1, 1, TONE_FULL)
+        out.vpx(19 + k, gy - 25 - k, 1, 1, TONE_FULL)
+        out.vpx(14 - k, gy - 21 + k, 1, 1, TONE_MID)
+        out.vpx(19 + k, gy - 21 + k, 1, 1, TONE_MID)
+    }
+
+    // Runner: run cycle, rise, glide over the boulder, fall, land.
+    val h: Int = when {
+        t < RIDGE_JUMP_T -> 0
+        t < RIDGE_APEX_T -> {
+            val s = seg(t, RIDGE_JUMP_T, RIDGE_APEX_T)
+            (18f * (1f - (1f - s) * (1f - s))).roundToInt()
+        }
+        t < RIDGE_GLIDE_END_T -> (18f - 6f * seg(t, RIDGE_APEX_T, RIDGE_GLIDE_END_T)).roundToInt()
+        t < RIDGE_LAND_T -> {
+            val s = seg(t, RIDGE_GLIDE_END_T, RIDGE_LAND_T)
+            (12f * (1f - s * s)).roundToInt()
+        }
+        else -> 0
+    }
+    val feetY = gy - h
+    val shadowW = maxOf(3, 10 - h / 4)
+    out.vpx(RIDGE_RUNNER_LEFT + 5 - shadowW / 2, gy + 2, shadowW, 1, TONE_LOW)
+    when {
+        t < RIDGE_JUMP_T || t >= RIDGE_LAND_T -> {
+            val frame = (t * 40f).toInt() and 3
+            out.ridgeSprite(if (frame % 2 == 0) RidgeSprites.RUN_TOP_A else RidgeSprites.RUN_TOP_B, RIDGE_RUNNER_LEFT, feetY - 14)
+            out.ridgeSprite(RidgeSprites.RUN_LEGS[frame], RIDGE_RUNNER_LEFT, feetY - 4)
+        }
+        t < RIDGE_APEX_T -> out.ridgeSprite(RidgeSprites.RISE, RIDGE_RUNNER_LEFT, feetY - 14)
+        t < RIDGE_GLIDE_END_T -> out.ridgeSprite(RidgeSprites.GLIDE, RIDGE_RUNNER_LEFT - 3, feetY - 11)
+        else -> out.ridgeSprite(RidgeSprites.FALL, RIDGE_RUNNER_LEFT, feetY - 14)
+    }
+    // Landing dust.
+    if (t >= RIDGE_LAND_T && t < RIDGE_LAND_T + 0.07f) {
+        val k = ((t - RIDGE_LAND_T) / 0.024f).toInt()
+        out.vpx(3 - k, gy - 2, 2, 1, TONE_LOW)
+        out.vpx(1 - k, gy - 3 - k / 2, 1, 1, TONE_MID)
+    }
+}
+
+// ---- TOWER STACK: swing, trimmed drop, perfect drop + regrow, camera rise ----
+
+/** Same 4-sub-pixel-per-cell grid as Ridge Runner (36 x 64); a block is 3 sub px tall. */
+private const val TOWER_BH = 3
+private const val TOWER_TOP_Y = 22
+private const val TOWER_BASE_BLOCKS = 15
+private const val TOWER_DROP1_T = 0.30f
+private const val TOWER_DROP2_T = 0.66f
+
+/** Stepped ease-out lift of the camera by one block (0..3 sub px). */
+private fun towerLift(p: Float): Int = (3f * (1f - (1f - p) * (1f - p))).roundToInt()
+
+/** One tower block with a lit top edge and window dots; [flip] is the PERFECT palette flip. */
+private fun DemoSink.towerBlock(x: Int, y: Int, w: Int, flip: Boolean = false) {
+    if (flip) {
+        vpx(x, y, w, TOWER_BH, TONE_FULL)
+        vpx(x + 1, y + 1, w - 2, 1, TONE_PAPER)
+        return
+    }
+    vpx(x, y, w, 1, TONE_MID)
+    vpx(x, y + 1, w, TOWER_BH - 1, TONE_FULL)
+    var wx = x + 2
+    while (wx < x + w - 1) {
+        vpx(wx, y + 1, 1, 1, TONE_PAPER)
+        wx += 3
+    }
+}
+
+private fun demoTowerStack(t: Float, out: DemoSink) {
+    val cam = towerLift(seg(t, 0.34f, 0.44f)) + towerLift(seg(t, 0.74f, 0.84f))
+
+    // Sky: clouds drift down at half the camera speed (parallax).
+    out.vpx(2, 10 + cam / 2, 8, 2, TONE_FAINT)
+    out.vpx(24, 30 + cam / 2, 9, 2, TONE_FAINT)
+    out.vpx(6, 4 + cam / 2, 5, 1, TONE_FAINT)
+
+    // A tall tower: the ground is far below the frame, so the loop seam only shows the top blocks.
+    for (j in 0 until TOWER_BASE_BLOCKS) out.towerBlock(11, TOWER_TOP_Y + TOWER_BH * j + cam, 14)
+
+    // Swing 1: the first block sweeps right, back, then drops 4 px too far right.
+    if (t < TOWER_DROP1_T) {
+        val x = if (t < 0.15f) (22f * t / 0.15f).toInt() else (22f - 7f * (t - 0.15f) / 0.15f).toInt()
+        out.towerBlock(x, 15, 14)
+    } else if (t < TOWER_DROP1_T + 0.03f) {
+        out.towerBlock(15, if (t < TOWER_DROP1_T + 0.015f) 17 else 19, 14)
+    } else {
+        // Trimmed to the 10 px that overlap; the 4 px overhang tumbles away in stepped tones.
+        out.towerBlock(15, 19 + cam, 10)
+        val p = seg(t, 0.33f, 0.55f)
+        if (p < 1f) {
+            val px = 25 + (p * 9f).toInt()
+            val py = 19 + (p * p * 44f).toInt() + cam
+            val tone = if (p < 0.35f) TONE_FULL else if (p < 0.6f) TONE_MID else if (p < 0.85f) TONE_LOW else TONE_FAINT
+            if (((p * 6f).toInt() and 1) == 0) out.vpx(px, py, 4, 3, tone) else out.vpx(px, py, 3, 4, tone)
+        }
+    }
+
+    // Swing 2: a 10 px block sweeps out and homes in exactly on the tower: PERFECT.
+    if (t >= 0.44f && t < TOWER_DROP2_T) {
+        val x = if (t < 0.55f) (26f * (t - 0.44f) / 0.11f).toInt() else (26f - 11f * (t - 0.55f) / 0.11f).toInt()
+        out.towerBlock(x, 12 + 3, 10)
+    } else if (t >= TOWER_DROP2_T && t < TOWER_DROP2_T + 0.03f) {
+        out.towerBlock(15, if (t < TOWER_DROP2_T + 0.015f) 14 + cam else 16 + cam, 10)
+    } else if (t >= TOWER_DROP2_T + 0.03f) {
+        val landed = TOWER_DROP2_T + 0.03f
+        val flip = t < landed + 0.045f && (((t - landed) * 80f).toInt() and 1) == 0
+        // Regrow: +4 px at the third perfect, the block widens around its centre.
+        val grown = t >= landed + 0.04f
+        val bx = if (grown) 13 else 15
+        val bw = if (grown) 14 else 10
+        out.towerBlock(bx, 16 + cam, bw, flip)
+        // Expanding ring and sparks around the landing.
+        val k = ((t - landed) / 0.035f).toInt()
+        if (k in 0..3) {
+            val tone = if (k < 2) TONE_LOW else TONE_FAINT
+            val rl = 13 - k * 2
+            val rr = 29 + k * 2
+            val rt = 14 - k * 2 + cam
+            val rb = 22 + k * 2 + cam
+            out.vpx(rl, rt, rr - rl, 1, tone)
+            out.vpx(rl, rb, rr - rl, 1, tone)
+            out.vpx(rl, rt, 1, rb - rt, tone)
+            out.vpx(rr - 1, rt, 1, rb - rt, tone)
+            out.vpx(19 - k * 3, 13 - k * 2 + cam, 1, 1, TONE_FULL)
+            out.vpx(21 + k * 3, 13 - k * 2 + cam, 1, 1, TONE_FULL)
+        }
+    }
+
+    // Swing 3: the next block slides in from the left edge, ready for the loop to restart.
+    if (t >= 0.90f) out.towerBlock(-14 + (14f * seg(t, 0.90f, 1f)).toInt(), 15, 14)
+}
+
+// ---- RALLY DUEL: serve, curved return, smash past the bot, point flash, countdown ----
+
+private const val RALLY_SMASH_T = 0.52f
+private const val RALLY_POINT_T = 0.64f
+
+private fun rallyLerp(a: Int, b: Int, p: Float): Int = (a + (b - a) * p).toInt()
+
+/** Ball centre (top-left of the 2 px ball) on the curved return, p = 0..1 from the bot to the player. */
+private fun rallyCurveX(p: Float): Int = rallyLerp(27, 7, p)
+private fun rallyCurveY(p: Float): Int = rallyLerp(26, 38, p) - (6f * sin(PI.toFloat() * p)).toInt()
+
+private fun demoRallyDuel(t: Float, out: DemoSink) {
+    // Walls, goal dots and the dashed centre line.
+    out.vpx(1, 16, 34, 1, TONE_MID)
+    out.vpx(1, 46, 34, 1, TONE_MID)
+    for (k in 0 until 7) out.vpx(17, 18 + k * 4, 1, 2, TONE_FAINT)
+    for (k in 0 until 7) {
+        out.vpx(1, 18 + k * 4, 1, 2, TONE_FAINT)
+        out.vpx(34, 18 + k * 4, 1, 2, TONE_FAINT)
+    }
+
+    // Scoreboard pips: you on the left (one more after the point), the bot on the right.
+    val mine = 2 + if (t >= RALLY_POINT_T) 1 else 0
+    for (i in 0 until mine) out.vpx(4 + i * 4, 9, 3, 3, TONE_FULL)
+    for (i in 0 until 2) out.vpx(26 + i * 4, 9, 3, 3, TONE_FULL)
+    if (t >= RALLY_POINT_T && t < RALLY_POINT_T + 0.08f && blinkOn(t, 40f)) {
+        out.vpx(3 + (mine - 1) * 4, 8, 5, 5, TONE_MID)
+        out.vpx(33, 18, 2, 28, TONE_MID)
+    }
+
+    // Paddles track the ball with a lag and settle back to centre for the loop seam.
+    val playerY = when {
+        t < 0.30f -> 31
+        t < 0.50f -> rallyLerp(31, 38, seg(t, 0.30f, 0.50f))
+        t < 0.58f -> 38
+        else -> rallyLerp(38, 31, seg(t, 0.58f, 0.90f))
+    }
+    val botY = when {
+        t < 0.06f -> 31
+        t < 0.28f -> rallyLerp(31, 26, seg(t, 0.06f, 0.28f))
+        t < 0.52f -> 26
+        t < RALLY_POINT_T -> rallyLerp(26, 30, seg(t, 0.52f, RALLY_POINT_T))
+        else -> rallyLerp(30, 31, seg(t, RALLY_POINT_T, 0.90f))
+    }
+    val kick = if (t >= RALLY_SMASH_T && t < RALLY_SMASH_T + 0.03f) 1 else 0
+    out.vpx(4 - kick, playerY - 4, 2, 8, TONE_FULL)
+    out.vpx(30 + if (t >= 0.28f && t < 0.32f) 1 else 0, botY - 4, 2, 8, TONE_FULL)
+
+    // Ball.
+    when {
+        t >= 0.94f || t < 0.06f -> out.vpx(17, 30, 2, 2, TONE_FULL)
+        t < 0.30f -> {
+            val p = seg(t, 0.06f, 0.30f)
+            out.vpx(rallyLerp(17, 27, p), rallyLerp(30, 26, p), 2, 2, TONE_FULL)
+        }
+        t < RALLY_SMASH_T -> {
+            val p = seg(t, 0.30f, RALLY_SMASH_T)
+            // Curved trail in three stepped tones.
+            for (k in 3 downTo 1) {
+                val q = (p - 0.045f * k).coerceAtLeast(0f)
+                out.vpx(rallyCurveX(q), rallyCurveY(q), 2, 2, if (k == 1) TONE_MID else if (k == 2) TONE_LOW else TONE_FAINT)
+            }
+            out.vpx(rallyCurveX(p), rallyCurveY(p), 2, 2, TONE_FULL)
+        }
+        t < RALLY_POINT_T -> {
+            val p = seg(t, RALLY_SMASH_T, RALLY_POINT_T)
+            val x = rallyLerp(7, 33, p)
+            // Smash flash and streak lines behind the fast ball.
+            if (p < 0.2f) out.vpx(4, 33, 8, 10, TONE_LOW)
+            out.vpx(x - 8, 37, 8, 1, TONE_MID)
+            out.vpx(x - 6, 39, 6, 1, TONE_LOW)
+            out.vpx(x - 6, 35, 6, 1, TONE_LOW)
+            out.vpx(x, 37, 2, 2, TONE_FULL)
+        }
+        else -> Unit
+    }
+
+    // Serve countdown dots under the centre.
+    if (t >= 0.72f && t < 0.94f) {
+        val n = ((t - 0.72f) / 0.074f).toInt() + 1
+        for (k in 0 until minOf(n, 3)) out.vpx(14 + k * 4, 36, 2, 2, TONE_MID)
+    }
 }
