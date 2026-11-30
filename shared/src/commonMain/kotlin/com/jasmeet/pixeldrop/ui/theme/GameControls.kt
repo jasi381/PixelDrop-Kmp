@@ -109,11 +109,15 @@ fun gameControls(id: GameId): GameControls = when (id) {
     GameId.PixelRacer -> GameControls(left = "STEER", right = "STEER")
     // Four-way movement, A drops a bomb.
     GameId.BombGrid -> GameControls(up = "MOVE", down = "MOVE", left = "MOVE", right = "MOVE", a = "BOMB")
-    // Teaser slots never play.
-    GameId.Soon2, GameId.Soon3, GameId.Soon4 -> GameControls()
+    // A jumps, DOWN ducks, LEFT/RIGHT nudge the scroll speed; UP has no job.
+    GameId.RidgeRunner -> GameControls(down = "DUCK", left = "SLOW", right = "FAST", a = "JUMP")
+    // A drops the block, B spends the stored power-up; the D-pad has no job at all.
+    GameId.TowerStack -> GameControls(a = "DROP", b = "POWER")
+    // UP/DOWN move the paddle, A smashes, B curves; LEFT/RIGHT have no job.
+    GameId.RallyDuel -> GameControls(up = "MOVE", down = "MOVE", a = "SMASH", b = "CURVE")
 }
 
-/** All control maps, indexed by [GameId.ordinal], so draw code never rebuilds them. */
+/** All ten control maps, indexed by [GameId.ordinal], so draw code never rebuilds them. */
 val GAME_CONTROLS: List<GameControls> = GameId.entries.map(::gameControls)
 
 /** How long the teaching captions stay on screen while a round is running. */

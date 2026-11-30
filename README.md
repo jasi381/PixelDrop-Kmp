@@ -4,7 +4,7 @@
         C A N V A S   C L A S S I C S
 ```
 
-> A pocket-sized retro handheld, drawn entirely on a canvas. One console, seven arcade classics, Android + iOS.
+> A pocket-sized retro handheld, drawn entirely on a canvas. One console, ten arcade classics, Android + iOS, no game engine.
 
 ## ▶ GAMES
 
@@ -17,7 +17,9 @@
 | 5 | **METEOR DODGE** | sidestep the sky |
 | 6 | **PIXEL RACER** | weave through traffic |
 | 7 | **BOMB GRID** | chain blasts, outrun the hunters |
-| 8-10 | ??? | `COMING SOON` |
+| 8 | **RIDGE RUNNER** | jump, duck and glide across the ridge |
+| 9 | **TOWER STACK** | drop on the beat, stack it to space |
+| 10 | **RALLY DUEL** | paddle ladder, boss fights, beat ZENITH |
 
 ## ⚙ CONSOLE
 

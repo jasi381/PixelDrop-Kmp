@@ -1,10 +1,10 @@
 package com.jasmeet.pixeldrop.game
 
-/** Every slot in the CANVAS CLASSICS menu. The first seven launch a real game;
- *  the rest are teasers that open the COMING SOON screen (see [isPlayable]). */
+/** Every slot in the CANVAS CLASSICS menu. A slot marked `comingSoon` opens the
+ *  COMING SOON screen instead of a game (see [isPlayable]); all ten are playable now. */
 enum class GameId {
     PixelDrop, PixelTrail, BrickPulse, OrbitBlaster, MeteorDodge, PixelRacer, BombGrid,
-    Soon2, Soon3, Soon4,
+    RidgeRunner, TowerStack, RallyDuel,
 }
 
 data class GameInfo(val id: GameId, val title: String, val comingSoon: Boolean = false)
@@ -18,9 +18,9 @@ val GAMES: List<GameInfo> = listOf(
     GameInfo(GameId.MeteorDodge, "METEOR DODGE"),
     GameInfo(GameId.PixelRacer, "PIXEL RACER"),
     GameInfo(GameId.BombGrid, "BOMB GRID"),
-    GameInfo(GameId.Soon2, "RIDGE RUNNER", comingSoon = true),
-    GameInfo(GameId.Soon3, "TOWER STACK", comingSoon = true),
-    GameInfo(GameId.Soon4, "RALLY DUEL", comingSoon = true),
+    GameInfo(GameId.RidgeRunner, "RIDGE RUNNER"),
+    GameInfo(GameId.TowerStack, "TOWER STACK"),
+    GameInfo(GameId.RallyDuel, "RALLY DUEL"),
 )
 
 val GameId.isPlayable: Boolean get() = GAMES.none { it.id == this && it.comingSoon }
